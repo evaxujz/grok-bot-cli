@@ -7,6 +7,7 @@
     "gbot": "./dist/bin/gbot.mjs",
     "gbot-ask": "./scripts/gbot-ask.mjs",
     "gbot-install": "./dist/bin/gbot-install.js",
+    "gbot-status": "./scripts/gbot-status.mjs",
     "grok-bot": "./dist/bin/gbot.mjs"
   },
   "engines": {
@@ -52,6 +53,7 @@
   "files": [
     "dist",
     "scripts/gbot-ask.mjs",
+    "scripts/gbot-status.mjs",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
