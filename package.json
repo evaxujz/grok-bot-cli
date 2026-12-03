@@ -5,6 +5,7 @@
   "type": "module",
   "bin": {
     "gbot": "./dist/bin/gbot.mjs",
+    "gbot-ask": "./scripts/gbot-ask.mjs",
     "gbot-install": "./dist/bin/gbot-install.js",
     "grok-bot": "./dist/bin/gbot.mjs"
   },
@@ -50,6 +51,7 @@
   ],
   "files": [
     "dist",
+    "scripts/gbot-ask.mjs",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

@@ -51,12 +51,17 @@ export const parseOnOff = (value: 'on' | 'off'): boolean => value === 'on';
 export const agentSummarySchema = z.object({
   avatarColor: z.string().optional(),
   avatarShape: z.string().optional(),
+  awaitingUserResponse: z.boolean().optional(),
   description: z.string().optional(),
   hiddenFromSidebar: z.boolean().optional(),
   id: z.string(),
+  isComposingMessage: z.boolean().optional(),
+  isRunning: z.boolean().optional(),
+  isRunningTurn: z.boolean().optional(),
   kind: z.enum(['bot', 'group']),
   members: z.array(z.string()).optional(),
   name: z.string(),
+  newestEntryId: z.string().optional(),
   notifyOnAgentUpdates: z.boolean().optional(),
   title: z.string().optional(),
 }).strict();

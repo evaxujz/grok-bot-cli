@@ -19,6 +19,11 @@ export function summarize(rec) {
     avatarColor: rec.avatarColor || undefined,
     ...(rec.notifyOnAgentUpdates !== undefined ? { notifyOnAgentUpdates: rec.notifyOnAgentUpdates } : {}),
     ...(rec.hiddenFromSidebar !== undefined ? { hiddenFromSidebar: rec.hiddenFromSidebar } : {}),
+    ...(rec.isRunning !== undefined ? { isRunning: rec.isRunning } : {}),
+    ...(rec.isRunningTurn !== undefined ? { isRunningTurn: rec.isRunningTurn } : {}),
+    ...(rec.isComposingMessage !== undefined ? { isComposingMessage: rec.isComposingMessage } : {}),
+    ...(rec.awaitingUserResponse !== undefined ? { awaitingUserResponse: rec.awaitingUserResponse } : {}),
+    ...(rec.newestEntryId !== undefined ? { newestEntryId: rec.newestEntryId } : {}),
     kind: rec.isGroup ? "group" : "bot",
     members: rec.isGroup ? rec.memberIds : undefined,
   };
@@ -41,8 +46,16 @@ export function formatRecord(rec, all) {
   if (rec.notifyOnAgentUpdates !== undefined) settings.push("notify " + (rec.notifyOnAgentUpdates ? "on" : "off"));
   if (rec.hiddenFromSidebar !== undefined) settings.push("hidden " + (rec.hiddenFromSidebar ? "on" : "off"));
   const settingsLine = settings.length ? "\n    " + settings.join(", ") : "";
+  const statusParts = [];
+  if (rec.isRunningTurn !== undefined || rec.isRunning !== undefined) {
+    const busy = Boolean(rec.isRunningTurn ?? rec.isRunning);
+    statusParts.push(rec.awaitingUserResponse ? "awaiting-user" : busy ? "running" : "idle");
+  }
+  if (rec.isComposingMessage) statusParts.push("composing");
+  if (rec.newestEntryId) statusParts.push("latest " + rec.newestEntryId);
+  const statusLine = statusParts.length ? "\n    status: " + statusParts.join(", ") : "";
   const extra = rec.isGroup ? "\n    members (" + rec.memberIds.length + "): " + (members || "(none)") : "";
-  return kind + "  " + rec.name + title + "\n    " + rec.id + desc + avatar + settingsLine + extra;
+  return kind + "  " + rec.name + title + "\n    " + rec.id + desc + avatar + settingsLine + statusLine + extra;
 }
 
 export function formatTranscript(out, { full = false } = {}) {

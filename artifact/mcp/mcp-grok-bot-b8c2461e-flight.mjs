@@ -28054,6 +28054,21 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
                 ...rec.hiddenFromSidebar !== undefined ? {
                     hiddenFromSidebar: rec.hiddenFromSidebar
                 } : {},
+                ...rec.isRunning !== undefined ? {
+                    isRunning: rec.isRunning
+                } : {},
+                ...rec.isRunningTurn !== undefined ? {
+                    isRunningTurn: rec.isRunningTurn
+                } : {},
+                ...rec.isComposingMessage !== undefined ? {
+                    isComposingMessage: rec.isComposingMessage
+                } : {},
+                ...rec.awaitingUserResponse !== undefined ? {
+                    awaitingUserResponse: rec.awaitingUserResponse
+                } : {},
+                ...rec.newestEntryId !== undefined ? {
+                    newestEntryId: rec.newestEntryId
+                } : {},
                 kind: rec.isGroup ? "group" : "bot",
                 members: rec.isGroup ? rec.memberIds : undefined
             };
@@ -28074,8 +28089,16 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
             if (rec.notifyOnAgentUpdates !== undefined) settings.push("notify " + (rec.notifyOnAgentUpdates ? "on" : "off"));
             if (rec.hiddenFromSidebar !== undefined) settings.push("hidden " + (rec.hiddenFromSidebar ? "on" : "off"));
             const settingsLine = settings.length ? "\n    " + settings.join(", ") : "";
+            const statusParts = [];
+            if (rec.isRunningTurn !== undefined || rec.isRunning !== undefined) {
+                const busy = Boolean(rec.isRunningTurn ?? rec.isRunning);
+                statusParts.push(rec.awaitingUserResponse ? "awaiting-user" : busy ? "running" : "idle");
+            }
+            if (rec.isComposingMessage) statusParts.push("composing");
+            if (rec.newestEntryId) statusParts.push("latest " + rec.newestEntryId);
+            const statusLine = statusParts.length ? "\n    status: " + statusParts.join(", ") : "";
             const extra = rec.isGroup ? "\n    members (" + rec.memberIds.length + "): " + (members || "(none)") : "";
-            return kind + "  " + rec.name + title + "\n    " + rec.id + desc + avatar + settingsLine + extra;
+            return kind + "  " + rec.name + title + "\n    " + rec.id + desc + avatar + settingsLine + statusLine + extra;
         }
         function formatTranscript(out, { full = false } = {}) {
             const rec = out.target;
@@ -28490,6 +28513,21 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
                 ...hidden !== undefined ? {
                     hiddenFromSidebar: Boolean(hidden)
                 } : {},
+                ...agent.isRunning !== undefined ? {
+                    isRunning: Boolean(agent.isRunning)
+                } : {},
+                ...agent.isRunningTurn !== undefined ? {
+                    isRunningTurn: Boolean(agent.isRunningTurn)
+                } : {},
+                ...agent.isComposingMessage !== undefined ? {
+                    isComposingMessage: Boolean(agent.isComposingMessage)
+                } : {},
+                ...agent.awaitingUserResponse !== undefined ? {
+                    awaitingUserResponse: Boolean(agent.awaitingUserResponse)
+                } : {},
+                ...typeof agent.newestEntryId === "string" && agent.newestEntryId ? {
+                    newestEntryId: agent.newestEntryId
+                } : {},
                 isGroup: agent.isGroup === true || agent.isGroup == null && Array.isArray(memberIds) && memberIds.length > 0,
                 memberIds: Array.isArray(memberIds) ? memberIds : []
             };
@@ -28733,6 +28771,56 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
             const next = group.memberIds.filter((id)=>id !== member.id);
             return setGroupMembers(session, group.id, next);
         }
+        async function sendPromptViaBackendRpc(session, body) {
+            const rs = reconnectStates.get(session);
+            const creds = rs?.accountKey ? (0, _app_session_js__rspack_import_2.gF)({
+                ...rs.appSessionOptions,
+                expectedAccountKey: rs.accountKey
+            }) : rs?.accessToken ? {
+                accessToken: rs.accessToken
+            } : accessTokenFromEnv() ? {
+                accessToken: accessTokenFromEnv()
+            } : (0, _app_session_js__rspack_import_2.gF)();
+            if (!creds?.accessToken) {
+                return null;
+            }
+            const rpcUrl = (0, _url_policy_js__rspack_import_4.Re)(backendBase(), {
+                kind: "backend"
+            }) + "/aiserver.v1.GrokBotService/SendGrokBotUserMessage";
+            const rpcBody = {
+                agentId: body.agentId,
+                messageId: body.clientNonce,
+                text: body.prompt,
+                sentAtMs: String(Date.now()),
+                ...body.replyToId ? {
+                    replyToId: body.replyToId
+                } : {}
+            };
+            const rpcRes = await fetch(rpcUrl, {
+                method: "POST",
+                redirect: "error",
+                signal: gatewayDeadline(undefined),
+                headers: {
+                    ...(0, _headers_js__rspack_import_1._6)(creds.accessToken),
+                    ...creds.teamId === undefined ? {} : {
+                        "x-cursor-team-id": creds.teamId
+                    }
+                },
+                body: JSON.stringify(rpcBody)
+            });
+            const rpcData = await readJson(rpcRes);
+            if (!rpcRes.ok) {
+                const detail = rpcData.message || rpcData.error || rpcData.raw || rpcRes.statusText;
+                throw new GatewayError("SendGrokBotUserMessage failed: " + rpcRes.status + " " + (0, _url_policy_js__rspack_import_4.fp)(String(detail).slice(0, 300)), {
+                    status: rpcRes.status,
+                    method: "SendGrokBotUserMessage"
+                });
+            }
+            return rpcData && typeof rpcData === "object" ? {
+                ...rpcData,
+                accepted: Boolean(rpcData.dispatched)
+            } : {};
+        }
         async function sendPrompt(session, ref, prompt, extra = {}) {
             assertGatewayActive(extra.signal);
             const rec = await resolveRef(session, ref, {
@@ -28746,9 +28834,16 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
             if (extra.replyToId) body.replyToId = extra.replyToId;
             let data;
             try {
-                data = await gatewayCall(session, "sendPrompt", body, {
-                    signal: extra.signal
-                });
+                try {
+                    data = await gatewayCall(session, "sendPrompt", body, {
+                        signal: extra.signal
+                    });
+                } catch (firstErr) {
+                    if (!(firstErr instanceof GatewayError && firstErr.status === 409)) throw firstErr;
+                    const rpcResult = await sendPromptViaBackendRpc(session, body);
+                    if (!rpcResult) throw firstErr;
+                    data = rpcResult;
+                }
             } catch (err) {
                 const delivery = err?.delivery ?? (err instanceof GatewayError && err.status != null && err.status < 500 ? "rejected" : "unknown");
                 const error = delivery === "unknown" && err instanceof Error && !/delivery unknown/.test(err.message) ? Object.assign(new Error(err.message, {
@@ -28763,7 +28858,10 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
             }
             let messageId = data && typeof data === "object" && typeof data.messageId === "string" ? data.messageId : null;
             if (!messageId && data && typeof data === "object" && data.accepted === true) {
-                messageId = await transcriptEntryIdForNonce(session, rec.id, body.clientNonce, extra.signal);
+                for(let attempt = 0; attempt < 4 && !messageId; attempt++){
+                    if (attempt > 0) await new Promise((resolve)=>setTimeout(resolve, 400));
+                    messageId = await transcriptEntryIdForNonce(session, rec.id, body.clientNonce, extra.signal);
+                }
             }
             return {
                 target: rec,
@@ -28938,8 +29036,12 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
             const mapped = normalizeHeaderMap(body.gatewayHeaders || body.gateway_headers);
             if (Object.keys(mapped).length) return mapped;
             const token = body.anyrunNetworkToken || body.anyrun_network_token || body.networkToken;
-            return token ? {
+            if (token) return {
                 "x-anyrun-network-token": String(token)
+            };
+            const portToken = body.gatewayPortToken || body.gateway_port_token;
+            return portToken ? {
+                "x-anyrun-port-token": String(portToken)
             } : {};
         }
         function headersFromEnv() {
@@ -29749,8 +29851,8 @@ ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
             s = s.replace(/(^|[\s,{;])((?:set-cookie|cookie)\s*[:=]\s*)([^\n;]+?)(?=\s+(?:set-cookie|cookie|authorization|proxy-authorization)\b|\s*$)/gi, "$1$2<redacted>");
             s = s.replace(/(^|[\s,{;])((?:authorization|proxy-authorization)\s*[:=]\s*)(\S+(?:\s+\S+)?)/gi, "$1$2<redacted>");
             s = s.replace(/Bearer\s+[A-Za-z0-9._+\/=-]+/gi, "Bearer <redacted>");
-            s = s.replace(/(["']?(?:authorization|gatewayToken|gateway_token|access_token|accessToken|refresh_token|refreshToken|token|x-anyrun-network-token|cookie|set-cookie)["']?\s*[:=]\s*["']?)([^"',\s}]+)/gi, "$1<redacted>");
-            s = s.replace(/(x-anyrun-network-token\s*[=:]\s*)(\S+)/gi, "$1<redacted>");
+            s = s.replace(/(["']?(?:authorization|gatewayToken|gateway_token|access_token|accessToken|refresh_token|refreshToken|token|x-anyrun-network-token|x-anyrun-port-token|gatewayPortToken|gateway_port_token|cookie|set-cookie)["']?\s*[:=]\s*["']?)([^"',\s}]+)/gi, "$1<redacted>");
+            s = s.replace(/((?:x-anyrun-network-token|x-anyrun-port-token)\s*[=:]\s*)(\S+)/gi, "$1<redacted>");
             return s;
         }
         __webpack_require__.d(__webpack_exports__, {

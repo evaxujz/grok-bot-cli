@@ -269,6 +269,11 @@ function asRecord(agent) {
     avatarColor: agent.avatarColor || "",
     ...(notify !== undefined ? { notifyOnAgentUpdates: Boolean(notify) } : {}),
     ...(hidden !== undefined ? { hiddenFromSidebar: Boolean(hidden) } : {}),
+    ...(agent.isRunning !== undefined ? { isRunning: Boolean(agent.isRunning) } : {}),
+    ...(agent.isRunningTurn !== undefined ? { isRunningTurn: Boolean(agent.isRunningTurn) } : {}),
+    ...(agent.isComposingMessage !== undefined ? { isComposingMessage: Boolean(agent.isComposingMessage) } : {}),
+    ...(agent.awaitingUserResponse !== undefined ? { awaitingUserResponse: Boolean(agent.awaitingUserResponse) } : {}),
+    ...(typeof agent.newestEntryId === "string" && agent.newestEntryId ? { newestEntryId: agent.newestEntryId } : {}),
     isGroup: agent.isGroup === true || (agent.isGroup == null && Array.isArray(memberIds) && memberIds.length > 0),
     memberIds: Array.isArray(memberIds) ? memberIds : [],
   };
@@ -489,6 +494,55 @@ export async function removeGroupMember(session, groupRef, memberRef) {
   return setGroupMembers(session, group.id, next);
 }
 
+/**
+ * 通过 Cursor 后端 SendGrokBotUserMessage RPC 向服务端托管的 Bot 发送消息。
+ * 当旧网关 /api/sendPrompt 返回 409 时作为兼容回退路径，复用既有后端域名白名单与凭证加载策略。
+ *
+ * @param {object} session 当前网关会话对象，用于读取关联的重连凭证上下文
+ * @param {{ agentId: string, prompt: string, clientNonce: string, replyToId?: string }} body 发送载荷
+ * @returns {Promise<object>} 后端返回的派发结果（包含 accepted 布尔标记）
+ */
+async function sendPromptViaBackendRpc(session, body) {
+  const rs = reconnectStates.get(session);
+  const creds = rs?.accountKey
+    ? loadGrokBotAppCredentials({ ...rs.appSessionOptions, expectedAccountKey: rs.accountKey })
+    : rs?.accessToken
+      ? { accessToken: rs.accessToken }
+      : accessTokenFromEnv()
+        ? { accessToken: accessTokenFromEnv() }
+        : loadGrokBotAppCredentials();
+  if (!creds?.accessToken) {
+    return null;
+  }
+  const rpcUrl = assertAllowedCredentialUrl(backendBase(), { kind: "backend" }) + "/aiserver.v1.GrokBotService/SendGrokBotUserMessage";
+  const rpcBody = {
+    agentId: body.agentId,
+    messageId: body.clientNonce,
+    text: body.prompt,
+    sentAtMs: String(Date.now()),
+    ...(body.replyToId ? { replyToId: body.replyToId } : {}),
+  };
+  const rpcRes = await fetch(rpcUrl, {
+    method: "POST",
+    redirect: "error",
+    signal: gatewayDeadline(undefined),
+    headers: {
+      ...ensureSandboxHeaders(creds.accessToken),
+      ...(creds.teamId === undefined ? {} : { "x-cursor-team-id": creds.teamId }),
+    },
+    body: JSON.stringify(rpcBody),
+  });
+  const rpcData = await readJson(rpcRes);
+  if (!rpcRes.ok) {
+    const detail = rpcData.message || rpcData.error || rpcData.raw || rpcRes.statusText;
+    throw new GatewayError("SendGrokBotUserMessage failed: " + rpcRes.status + " " + redactSecrets(String(detail).slice(0, 300)), {
+      status: rpcRes.status,
+      method: "SendGrokBotUserMessage",
+    });
+  }
+  return rpcData && typeof rpcData === "object" ? { ...rpcData, accepted: Boolean(rpcData.dispatched) } : {};
+}
+
 export async function sendPrompt(session, ref, prompt, extra = {}) {
   assertGatewayActive(extra.signal);
   const rec = await resolveRef(session, ref, { signal: extra.signal });
@@ -500,7 +554,15 @@ export async function sendPrompt(session, ref, prompt, extra = {}) {
   if (extra.replyToId) body.replyToId = extra.replyToId;
   let data;
   try {
-    data = await gatewayCall(session, "sendPrompt", body, { signal: extra.signal });
+    try {
+      data = await gatewayCall(session, "sendPrompt", body, { signal: extra.signal });
+    } catch (firstErr) {
+      // Grok Bot 1.6.0 中服务端托管的 Bot 拒绝旧网关 /api/sendPrompt（返回 409），需改走后端 RPC
+      if (!(firstErr instanceof GatewayError && firstErr.status === 409)) throw firstErr;
+      const rpcResult = await sendPromptViaBackendRpc(session, body);
+      if (!rpcResult) throw firstErr;
+      data = rpcResult;
+    }
   } catch (err) {
     // Delivery states: the server answered no (rejected) vs the request may have landed (unknown).
     // Never retry an unknown delivery blindly; read the thread first.
@@ -517,7 +579,11 @@ export async function sendPrompt(session, ref, prompt, extra = {}) {
   // Current Grok Bot gateways answer `{ accepted: true }` without a messageId. A bare flag is not a
   // receipt, so look for our clientNonce in the transcript tail and use that entry's id instead.
   if (!messageId && data && typeof data === "object" && data.accepted === true) {
-    messageId = await transcriptEntryIdForNonce(session, rec.id, body.clientNonce, extra.signal);
+    // Temporal 异步派发落库可能有百毫秒级延迟，短重试以稳定拿到 transcript 条目 ID
+    for (let attempt = 0; attempt < 4 && !messageId; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 400));
+      messageId = await transcriptEntryIdForNonce(session, rec.id, body.clientNonce, extra.signal);
+    }
   }
   // Only a confirmed receipt counts as accepted; anything else is unknown, never a silent accept.
   // ponytail: full send/execution correlation envelope stays in #37.
