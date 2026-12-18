@@ -6701,6 +6701,239 @@ var __webpack_modules__ = {
             config: config
         });
     },
+    "./src/cli/ask.tsx" (__unused_rspack_module, __webpack_exports__, __webpack_require__) {
+        __webpack_require__.r(__webpack_exports__);
+        var react_jsx_runtime__rspack_import_0 = __webpack_require__("./node_modules/react/jsx-runtime.js");
+        var _agent_bundle_runtime__rspack_import_6 = __webpack_require__("./node_modules/@agent-bundle/runtime/dist/506.js");
+        var zod__rspack_import_3 = __webpack_require__("./node_modules/zod/v4/classic/schemas.js");
+        var _core_codex_contract_js__rspack_import_1 = __webpack_require__("./src/core/codex/contract.js");
+        var _core_format_js__rspack_import_5 = __webpack_require__("./src/core/format.js");
+        var _core_transcript_js__rspack_import_4 = __webpack_require__("./src/core/transcript.js");
+        var _shared_js__rspack_import_2 = __webpack_require__("./src/cli/_shared.ts");
+        const config = {
+            description: 'Send a message to a Grok Bot and wait until the turn finishes, then print all replies.',
+            exitCode: 'result',
+            inputJsonSchema: {
+                additionalProperties: false,
+                properties: {
+                    dir: {
+                        description: 'Agents directory for --files mode',
+                        type: 'string'
+                    },
+                    files: {
+                        description: 'Force the on-disk agents store',
+                        type: 'boolean'
+                    },
+                    gateway: {
+                        description: 'Force the live gateway',
+                        type: 'boolean'
+                    },
+                    interval: {
+                        default: 2,
+                        description: 'Polling interval in seconds',
+                        type: 'number'
+                    },
+                    message: {
+                        items: {
+                            type: 'string'
+                        },
+                        type: 'array'
+                    },
+                    target: {
+                        description: 'Bot id or name',
+                        type: 'string'
+                    },
+                    timeout: {
+                        default: 180,
+                        description: 'Max seconds to wait for completion',
+                        type: 'number'
+                    }
+                },
+                required: [
+                    'target',
+                    'message'
+                ],
+                type: 'object'
+            },
+            positionals: [
+                'target',
+                'message'
+            ]
+        };
+        const inputSchema = _shared_js__rspack_import_2.lK.extend({
+            interval: zod__rspack_import_3.aig().positive().default(2),
+            message: zod__rspack_import_3.YOg(zod__rspack_import_3.YjP()).min(1),
+            target: zod__rspack_import_3.YjP().min(1),
+            timeout: zod__rspack_import_3.aig().positive().default(180)
+        }).strict();
+        const replySchema = zod__rspack_import_3.Ikc({
+            id: zod__rspack_import_3.YjP(),
+            kind: zod__rspack_import_3.YjP(),
+            text: zod__rspack_import_3.YjP(),
+            timestampMs: zod__rspack_import_3.aig().optional()
+        }).strict();
+        const botStateSchema = zod__rspack_import_3.Ikc({
+            awaitingUserResponse: zod__rspack_import_3.zMY().optional(),
+            isComposingMessage: zod__rspack_import_3.zMY().optional(),
+            isRunning: zod__rspack_import_3.zMY().optional(),
+            isRunningTurn: zod__rspack_import_3.zMY().optional(),
+            newestEntryId: zod__rspack_import_3.YjP().optional()
+        }).strict();
+        const askResultSchema = zod__rspack_import_3.Ikc({
+            botState: botStateSchema.nullable(),
+            entryCount: zod__rspack_import_3.aig().int().min(0),
+            exitCode: zod__rspack_import_3.KCZ([
+                zod__rspack_import_3.euz(0),
+                zod__rspack_import_3.euz(2),
+                zod__rspack_import_3.euz(124)
+            ]),
+            messageId: zod__rspack_import_3.YjP(),
+            replies: zod__rspack_import_3.YOg(replySchema),
+            status: zod__rspack_import_3.k5n([
+                'completed',
+                'awaiting_user',
+                'timeout'
+            ]),
+            target: zod__rspack_import_3.YjP()
+        }).strict();
+        const resultSchema = zod__rspack_import_3.KCZ([
+            askResultSchema,
+            _shared_js__rspack_import_2.R9
+        ]);
+        const sleep = (ms)=>new Promise((resolve)=>setTimeout(resolve, ms));
+        const extractReplies = (entries)=>entries.filter((e)=>Boolean(e && typeof e === 'object' && e.role !== 'user')).map((e)=>({
+                    id: typeof e.id === 'string' ? e.id : '',
+                    kind: typeof e.kind === 'string' ? e.kind : '',
+                    text: (0, _core_transcript_js__rspack_import_4.u0)(e),
+                    ...typeof e.timestampMs === 'number' ? {
+                        timestampMs: e.timestampMs
+                    } : {}
+                })).filter((r)=>r.text.length > 0);
+        const toBotState = (raw)=>{
+            const bot = (0, _core_format_js__rspack_import_5.eh)(raw);
+            return {
+                ...bot.isRunning !== undefined ? {
+                    isRunning: bot.isRunning
+                } : {},
+                ...bot.isRunningTurn !== undefined ? {
+                    isRunningTurn: bot.isRunningTurn
+                } : {},
+                ...bot.isComposingMessage !== undefined ? {
+                    isComposingMessage: bot.isComposingMessage
+                } : {},
+                ...bot.awaitingUserResponse !== undefined ? {
+                    awaitingUserResponse: bot.awaitingUserResponse
+                } : {},
+                ...bot.newestEntryId !== undefined ? {
+                    newestEntryId: bot.newestEntryId
+                } : {}
+            };
+        };
+        const isBusy = (state)=>Boolean(state.isRunningTurn || state.isRunning || state.isComposingMessage);
+        async function ask({ input }) {
+            try {
+                const backend = await (0, _shared_js__rspack_import_2.FS)(input);
+                const message = input.message.join(' ').trim();
+                const sent = await backend.send(input.target, message);
+                const messageId = typeof sent.messageId === 'string' ? sent.messageId : '';
+                const targetName = sent.target?.name || input.target;
+                if (!messageId) {
+                    throw new Error(`Message was not confirmed with a messageId: ${JSON.stringify(sent)}`);
+                }
+                const timeoutMs = Math.round(input.timeout * 1000);
+                const intervalMs = Math.round(input.interval * 1000);
+                const deadline = Date.now() + timeoutMs;
+                let sawRunning = false;
+                let status = 'timeout';
+                let lastBotState = null;
+                while(Date.now() < deadline){
+                    const bot = toBotState(await backend.resolve(targetName));
+                    lastBotState = bot;
+                    if (bot.awaitingUserResponse) {
+                        status = 'awaiting_user';
+                        break;
+                    }
+                    if (isBusy(bot)) {
+                        sawRunning = true;
+                    } else {
+                        const hasNewEntry = Boolean(bot.newestEntryId && bot.newestEntryId !== messageId);
+                        if (sawRunning || hasNewEntry) {
+                            await sleep(Math.min(1500, Math.max(0, deadline - Date.now())));
+                            const recheck = toBotState(await backend.resolve(targetName));
+                            lastBotState = recheck;
+                            if (recheck.awaitingUserResponse) {
+                                status = 'awaiting_user';
+                                break;
+                            }
+                            if (!isBusy(recheck)) {
+                                const out = await backend.transcript(targetName, 200);
+                                const delta = (0, _core_transcript_js__rspack_import_4.N3)(out.transcript, {
+                                    after: messageId,
+                                    limit: 200
+                                });
+                                const replies = extractReplies(delta.entries);
+                                if (replies.length > 0 || sawRunning) {
+                                    status = 'completed';
+                                    break;
+                                }
+                            } else {
+                                sawRunning = true;
+                            }
+                        }
+                    }
+                    const remaining = deadline - Date.now();
+                    if (remaining <= 0) break;
+                    await sleep(Math.min(intervalMs, remaining));
+                }
+                const finalOut = await backend.transcript(targetName, 200);
+                const delta = (0, _core_transcript_js__rspack_import_4.N3)(finalOut.transcript, {
+                    after: messageId,
+                    limit: 200
+                });
+                const replies = extractReplies(delta.entries);
+                const exitCode = status === 'awaiting_user' ? 2 : status === 'timeout' ? 124 : 0;
+                const parts = [];
+                if (replies.length > 0) {
+                    parts.push(replies.map((r)=>r.text).join('\n\n'));
+                }
+                if (status === 'awaiting_user') {
+                    parts.push(`[gbot ask] ${targetName} is awaiting user response/approval (after ${messageId}).`);
+                } else if (status === 'timeout') {
+                    parts.push(`[gbot ask] Timed out waiting for ${targetName} to finish (after ${messageId}).`);
+                }
+                const value = {
+                    target: targetName,
+                    messageId,
+                    status,
+                    botState: lastBotState,
+                    replies,
+                    entryCount: delta.entries.length,
+                    exitCode
+                };
+                return (0, react_jsx_runtime__rspack_import_0.jsx)(_agent_bundle_runtime__rspack_import_6.g.Result, {
+                    value: value,
+                    children: (0, react_jsx_runtime__rspack_import_0.jsx)(_agent_bundle_runtime__rspack_import_6.g.Text, {
+                        children: parts.join('\n\n')
+                    })
+                });
+            } catch (error) {
+                const value = (0, _core_codex_contract_js__rspack_import_1.DG)(error);
+                return (0, react_jsx_runtime__rspack_import_0.jsx)(_agent_bundle_runtime__rspack_import_6.g.Result, {
+                    value: value,
+                    children: (0, react_jsx_runtime__rspack_import_0.jsx)(_agent_bundle_runtime__rspack_import_6.g.Text, {
+                        children: value.error
+                    })
+                });
+            }
+        }
+        __webpack_require__.d(__webpack_exports__, {
+            "default": ()=>ask
+        }, {
+            config: config,
+            inputSchema: inputSchema,
+            resultSchema: resultSchema
+        });
+    },
     "./src/cli/bots/create.tsx" (__unused_rspack_module, __webpack_exports__, __webpack_require__) {
         __webpack_require__.r(__webpack_exports__);
         var react_jsx_runtime__rspack_import_0 = __webpack_require__("./node_modules/react/jsx-runtime.js");
@@ -9726,6 +9959,116 @@ var __webpack_modules__ = {
         }
         __webpack_require__.d(__webpack_exports__, {
             "default": ()=>skillsRemove
+        }, {
+            config: config,
+            inputSchema: inputSchema,
+            resultSchema: resultSchema
+        });
+    },
+    "./src/cli/status.tsx" (__unused_rspack_module, __webpack_exports__, __webpack_require__) {
+        __webpack_require__.r(__webpack_exports__);
+        var react_jsx_runtime__rspack_import_0 = __webpack_require__("./node_modules/react/jsx-runtime.js");
+        var _agent_bundle_runtime__rspack_import_4 = __webpack_require__("./node_modules/@agent-bundle/runtime/dist/506.js");
+        var zod__rspack_import_2 = __webpack_require__("./node_modules/zod/v4/classic/schemas.js");
+        var _core_format_js__rspack_import_3 = __webpack_require__("./src/core/format.js");
+        var _shared_js__rspack_import_1 = __webpack_require__("./src/cli/_shared.ts");
+        const config = {
+            description: 'Check whether a Grok Bot (or all bots when target is omitted) is running, idle, or awaiting user input.',
+            inputJsonSchema: {
+                additionalProperties: false,
+                properties: {
+                    dir: {
+                        description: 'Agents directory for --files mode',
+                        type: 'string'
+                    },
+                    files: {
+                        description: 'Force the on-disk agents store',
+                        type: 'boolean'
+                    },
+                    gateway: {
+                        description: 'Force the live gateway',
+                        type: 'boolean'
+                    },
+                    target: {
+                        description: 'Bot id or name; omit to list all bots',
+                        type: 'string'
+                    }
+                },
+                type: 'object'
+            },
+            positionals: [
+                'target'
+            ]
+        };
+        const inputSchema = _shared_js__rspack_import_1.lK.extend({
+            target: zod__rspack_import_2.YjP().min(1).optional()
+        }).strict();
+        const statusSummarySchema = zod__rspack_import_2.Ikc({
+            awaitingUserResponse: zod__rspack_import_2.zMY(),
+            id: zod__rspack_import_2.YjP(),
+            isComposingMessage: zod__rspack_import_2.zMY(),
+            isRunning: zod__rspack_import_2.zMY(),
+            isRunningTurn: zod__rspack_import_2.zMY(),
+            name: zod__rspack_import_2.YjP(),
+            newestEntryId: zod__rspack_import_2.YjP().optional(),
+            status: zod__rspack_import_2.k5n([
+                'awaiting_user',
+                'running',
+                'idle'
+            ])
+        }).strict();
+        const resultSchema = zod__rspack_import_2.KCZ([
+            statusSummarySchema,
+            zod__rspack_import_2.YOg(statusSummarySchema)
+        ]);
+        const toStatusSummary = (raw)=>{
+            const bot = (0, _core_format_js__rspack_import_3.eh)(raw);
+            const busy = Boolean(bot.isRunningTurn || bot.isRunning || bot.isComposingMessage);
+            const status = bot.awaitingUserResponse ? 'awaiting_user' : busy ? 'running' : 'idle';
+            return {
+                id: bot.id,
+                name: bot.name,
+                status,
+                isRunning: Boolean(bot.isRunning),
+                isRunningTurn: Boolean(bot.isRunningTurn),
+                isComposingMessage: Boolean(bot.isComposingMessage),
+                awaitingUserResponse: Boolean(bot.awaitingUserResponse),
+                ...bot.newestEntryId ? {
+                    newestEntryId: bot.newestEntryId
+                } : {}
+            };
+        };
+        const formatStatusLine = (summary)=>{
+            const extras = [];
+            if (summary.isComposingMessage) extras.push('composing');
+            if (summary.newestEntryId) extras.push(`latest=${summary.newestEntryId}`);
+            return `${summary.name}\t${summary.status}${extras.length ? `\t${extras.join(' ')}` : ''}`;
+        };
+        async function status({ input }) {
+            const backend = await (0, _shared_js__rspack_import_1.FS)(input);
+            if (input.target !== undefined) {
+                const rec = await backend.resolve(input.target);
+                const summary = toStatusSummary(rec);
+                return (0, react_jsx_runtime__rspack_import_0.jsx)(_agent_bundle_runtime__rspack_import_4.g.Result, {
+                    value: summary,
+                    children: (0, react_jsx_runtime__rspack_import_0.jsx)(_agent_bundle_runtime__rspack_import_4.g.Text, {
+                        children: formatStatusLine(summary)
+                    })
+                });
+            }
+            const all = await backend.list();
+            const rows = all.filter((r)=>!r.isGroup);
+            const summaries = rows.map(toStatusSummary);
+            const text = summaries.length === 0 ? 'No bots.' : summaries.map(formatStatusLine).join('\n');
+            return (0, react_jsx_runtime__rspack_import_0.jsx)(_agent_bundle_runtime__rspack_import_4.g.Result, {
+                value: summaries,
+                children: (0, react_jsx_runtime__rspack_import_0.jsx)(_agent_bundle_runtime__rspack_import_4.g.Text, {
+                    children: text
+                })
+            });
+        }
+        __webpack_require__.d(__webpack_exports__, {
+            "default": ()=>status
         }, {
             config: config,
             inputSchema: inputSchema,
@@ -41434,98 +41777,102 @@ var __webpack_modules__ = {
             try {
                 var agent_bundle_launch_env_layer__rspack_import_0 = __webpack_require__("./.agent-bundle-virtual/bin-gbot-0.mjs");
                 var agent_bundle_cli_entry__rspack_import_1 = __webpack_require__("./node_modules/agent-bundle/dist/cli-entry.js");
-                var _agent_bundle_runtime__rspack_import_47 = __webpack_require__("./node_modules/@agent-bundle/runtime/dist/49.js");
-                var _agent_bundle_runtime__rspack_import_48 = __webpack_require__("./node_modules/@agent-bundle/runtime/dist/736.js");
-                var _agent_bundle_runtime__rspack_import_49 = __webpack_require__("./node_modules/@agent-bundle/runtime/dist/index.js");
+                var _agent_bundle_runtime__rspack_import_49 = __webpack_require__("./node_modules/@agent-bundle/runtime/dist/49.js");
+                var _agent_bundle_runtime__rspack_import_50 = __webpack_require__("./node_modules/@agent-bundle/runtime/dist/736.js");
+                var _agent_bundle_runtime__rspack_import_51 = __webpack_require__("./node_modules/@agent-bundle/runtime/dist/index.js");
                 var node_url__rspack_import_2 = __webpack_require__("node:url");
                 var node_worker_threads__rspack_import_3 = __webpack_require__("node:worker_threads");
                 var _src_cli_approvals_list_tsx__rspack_import_4 = __webpack_require__("./src/cli/approvals/list.tsx");
                 var _src_cli_approvals_respond_tsx__rspack_import_5 = __webpack_require__("./src/cli/approvals/respond.tsx");
-                var _src_cli_bots_create_tsx__rspack_import_6 = __webpack_require__("./src/cli/bots/create.tsx");
-                var _src_cli_bots_delete_tsx__rspack_import_7 = __webpack_require__("./src/cli/bots/delete.tsx");
-                var _src_cli_bots_get_tsx__rspack_import_8 = __webpack_require__("./src/cli/bots/get.tsx");
-                var _src_cli_bots_list_tsx__rspack_import_9 = __webpack_require__("./src/cli/bots/list.tsx");
-                var _src_cli_bots_update_tsx__rspack_import_10 = __webpack_require__("./src/cli/bots/update.tsx");
-                var _src_cli_chatgpt_desktop_hosts_tsx__rspack_import_11 = __webpack_require__("./src/cli/chatgpt-desktop/hosts.tsx");
-                var _src_cli_chatgpt_desktop_read_tsx__rspack_import_12 = __webpack_require__("./src/cli/chatgpt-desktop/read.tsx");
-                var _src_cli_chatgpt_desktop_search_tsx__rspack_import_13 = __webpack_require__("./src/cli/chatgpt-desktop/search.tsx");
-                var _src_cli_chatgpt_desktop_send_tsx__rspack_import_14 = __webpack_require__("./src/cli/chatgpt-desktop/send.tsx");
-                var _src_cli_chatgpt_desktop_status_tsx__rspack_import_15 = __webpack_require__("./src/cli/chatgpt-desktop/status.tsx");
-                var _src_cli_chatgpt_desktop_threads_tsx__rspack_import_16 = __webpack_require__("./src/cli/chatgpt-desktop/threads.tsx");
-                var _src_cli_claude_send_tsx__rspack_import_17 = __webpack_require__("./src/cli/claude/send.tsx");
-                var _src_cli_codex_bridge_respond_tsx__rspack_import_18 = __webpack_require__("./src/cli/codex/bridge/respond.tsx");
-                var _src_cli_codex_bridge_run_tsx__rspack_import_19 = __webpack_require__("./src/cli/codex/bridge/run.tsx");
-                var _src_cli_codex_bridge_start_tsx__rspack_import_20 = __webpack_require__("./src/cli/codex/bridge/start.tsx");
-                var _src_cli_codex_bridge_status_tsx__rspack_import_21 = __webpack_require__("./src/cli/codex/bridge/status.tsx");
-                var _src_cli_codex_bridge_stop_tsx__rspack_import_22 = __webpack_require__("./src/cli/codex/bridge/stop.tsx");
-                var _src_cli_codex_desktop_shim_tsx__rspack_import_23 = __webpack_require__("./src/cli/codex/desktop-shim.tsx");
-                var _src_cli_codex_list_threads_tsx__rspack_import_24 = __webpack_require__("./src/cli/codex/list-threads.tsx");
-                var _src_cli_codex_new_tsx__rspack_import_25 = __webpack_require__("./src/cli/codex/new.tsx");
-                var _src_cli_codex_queue_tsx__rspack_import_26 = __webpack_require__("./src/cli/codex/queue.tsx");
-                var _src_cli_codex_send_tsx__rspack_import_27 = __webpack_require__("./src/cli/codex/send.tsx");
-                var _src_cli_codex_status_tsx__rspack_import_28 = __webpack_require__("./src/cli/codex/status.tsx");
-                var _src_cli_codex_wait_tsx__rspack_import_29 = __webpack_require__("./src/cli/codex/wait.tsx");
-                var _src_cli_codex_watch_tsx__rspack_import_30 = __webpack_require__("./src/cli/codex/watch.tsx");
-                var _src_cli_doctor_tsx__rspack_import_31 = __webpack_require__("./src/cli/doctor.tsx");
-                var _src_cli_groups_add_tsx__rspack_import_32 = __webpack_require__("./src/cli/groups/add.tsx");
-                var _src_cli_groups_create_tsx__rspack_import_33 = __webpack_require__("./src/cli/groups/create.tsx");
-                var _src_cli_groups_delete_tsx__rspack_import_34 = __webpack_require__("./src/cli/groups/delete.tsx");
-                var _src_cli_groups_get_tsx__rspack_import_35 = __webpack_require__("./src/cli/groups/get.tsx");
-                var _src_cli_groups_list_tsx__rspack_import_36 = __webpack_require__("./src/cli/groups/list.tsx");
-                var _src_cli_groups_members_tsx__rspack_import_37 = __webpack_require__("./src/cli/groups/members.tsx");
-                var _src_cli_groups_remove_tsx__rspack_import_38 = __webpack_require__("./src/cli/groups/remove.tsx");
-                var _src_cli_groups_set_tsx__rspack_import_39 = __webpack_require__("./src/cli/groups/set.tsx");
-                var _src_cli_groups_update_tsx__rspack_import_40 = __webpack_require__("./src/cli/groups/update.tsx");
-                var _src_cli_history_tsx__rspack_import_41 = __webpack_require__("./src/cli/history.tsx");
-                var _src_cli_send_tsx__rspack_import_42 = __webpack_require__("./src/cli/send.tsx");
-                var _src_cli_skills_add_tsx__rspack_import_43 = __webpack_require__("./src/cli/skills/add.tsx");
-                var _src_cli_skills_list_tsx__rspack_import_44 = __webpack_require__("./src/cli/skills/list.tsx");
-                var _src_cli_skills_remove_tsx__rspack_import_45 = __webpack_require__("./src/cli/skills/remove.tsx");
-                var _src_cli_thread_tsx__rspack_import_46 = __webpack_require__("./src/cli/thread.tsx");
+                var _src_cli_ask_tsx__rspack_import_6 = __webpack_require__("./src/cli/ask.tsx");
+                var _src_cli_bots_create_tsx__rspack_import_7 = __webpack_require__("./src/cli/bots/create.tsx");
+                var _src_cli_bots_delete_tsx__rspack_import_8 = __webpack_require__("./src/cli/bots/delete.tsx");
+                var _src_cli_bots_get_tsx__rspack_import_9 = __webpack_require__("./src/cli/bots/get.tsx");
+                var _src_cli_bots_list_tsx__rspack_import_10 = __webpack_require__("./src/cli/bots/list.tsx");
+                var _src_cli_bots_update_tsx__rspack_import_11 = __webpack_require__("./src/cli/bots/update.tsx");
+                var _src_cli_chatgpt_desktop_hosts_tsx__rspack_import_12 = __webpack_require__("./src/cli/chatgpt-desktop/hosts.tsx");
+                var _src_cli_chatgpt_desktop_read_tsx__rspack_import_13 = __webpack_require__("./src/cli/chatgpt-desktop/read.tsx");
+                var _src_cli_chatgpt_desktop_search_tsx__rspack_import_14 = __webpack_require__("./src/cli/chatgpt-desktop/search.tsx");
+                var _src_cli_chatgpt_desktop_send_tsx__rspack_import_15 = __webpack_require__("./src/cli/chatgpt-desktop/send.tsx");
+                var _src_cli_chatgpt_desktop_status_tsx__rspack_import_16 = __webpack_require__("./src/cli/chatgpt-desktop/status.tsx");
+                var _src_cli_chatgpt_desktop_threads_tsx__rspack_import_17 = __webpack_require__("./src/cli/chatgpt-desktop/threads.tsx");
+                var _src_cli_claude_send_tsx__rspack_import_18 = __webpack_require__("./src/cli/claude/send.tsx");
+                var _src_cli_codex_bridge_respond_tsx__rspack_import_19 = __webpack_require__("./src/cli/codex/bridge/respond.tsx");
+                var _src_cli_codex_bridge_run_tsx__rspack_import_20 = __webpack_require__("./src/cli/codex/bridge/run.tsx");
+                var _src_cli_codex_bridge_start_tsx__rspack_import_21 = __webpack_require__("./src/cli/codex/bridge/start.tsx");
+                var _src_cli_codex_bridge_status_tsx__rspack_import_22 = __webpack_require__("./src/cli/codex/bridge/status.tsx");
+                var _src_cli_codex_bridge_stop_tsx__rspack_import_23 = __webpack_require__("./src/cli/codex/bridge/stop.tsx");
+                var _src_cli_codex_desktop_shim_tsx__rspack_import_24 = __webpack_require__("./src/cli/codex/desktop-shim.tsx");
+                var _src_cli_codex_list_threads_tsx__rspack_import_25 = __webpack_require__("./src/cli/codex/list-threads.tsx");
+                var _src_cli_codex_new_tsx__rspack_import_26 = __webpack_require__("./src/cli/codex/new.tsx");
+                var _src_cli_codex_queue_tsx__rspack_import_27 = __webpack_require__("./src/cli/codex/queue.tsx");
+                var _src_cli_codex_send_tsx__rspack_import_28 = __webpack_require__("./src/cli/codex/send.tsx");
+                var _src_cli_codex_status_tsx__rspack_import_29 = __webpack_require__("./src/cli/codex/status.tsx");
+                var _src_cli_codex_wait_tsx__rspack_import_30 = __webpack_require__("./src/cli/codex/wait.tsx");
+                var _src_cli_codex_watch_tsx__rspack_import_31 = __webpack_require__("./src/cli/codex/watch.tsx");
+                var _src_cli_doctor_tsx__rspack_import_32 = __webpack_require__("./src/cli/doctor.tsx");
+                var _src_cli_groups_add_tsx__rspack_import_33 = __webpack_require__("./src/cli/groups/add.tsx");
+                var _src_cli_groups_create_tsx__rspack_import_34 = __webpack_require__("./src/cli/groups/create.tsx");
+                var _src_cli_groups_delete_tsx__rspack_import_35 = __webpack_require__("./src/cli/groups/delete.tsx");
+                var _src_cli_groups_get_tsx__rspack_import_36 = __webpack_require__("./src/cli/groups/get.tsx");
+                var _src_cli_groups_list_tsx__rspack_import_37 = __webpack_require__("./src/cli/groups/list.tsx");
+                var _src_cli_groups_members_tsx__rspack_import_38 = __webpack_require__("./src/cli/groups/members.tsx");
+                var _src_cli_groups_remove_tsx__rspack_import_39 = __webpack_require__("./src/cli/groups/remove.tsx");
+                var _src_cli_groups_set_tsx__rspack_import_40 = __webpack_require__("./src/cli/groups/set.tsx");
+                var _src_cli_groups_update_tsx__rspack_import_41 = __webpack_require__("./src/cli/groups/update.tsx");
+                var _src_cli_history_tsx__rspack_import_42 = __webpack_require__("./src/cli/history.tsx");
+                var _src_cli_send_tsx__rspack_import_43 = __webpack_require__("./src/cli/send.tsx");
+                var _src_cli_skills_add_tsx__rspack_import_44 = __webpack_require__("./src/cli/skills/add.tsx");
+                var _src_cli_skills_list_tsx__rspack_import_45 = __webpack_require__("./src/cli/skills/list.tsx");
+                var _src_cli_skills_remove_tsx__rspack_import_46 = __webpack_require__("./src/cli/skills/remove.tsx");
+                var _src_cli_status_tsx__rspack_import_47 = __webpack_require__("./src/cli/status.tsx");
+                var _src_cli_thread_tsx__rspack_import_48 = __webpack_require__("./src/cli/thread.tsx");
                 const route0 = Object.assign({}, Reflect.get(_src_cli_approvals_list_tsx__rspack_import_4, 'default'), _src_cli_approvals_list_tsx__rspack_import_4);
                 const route1 = Object.assign({}, Reflect.get(_src_cli_approvals_respond_tsx__rspack_import_5, 'default'), _src_cli_approvals_respond_tsx__rspack_import_5);
-                const route2 = Object.assign({}, Reflect.get(_src_cli_bots_create_tsx__rspack_import_6, 'default'), _src_cli_bots_create_tsx__rspack_import_6);
-                const route3 = Object.assign({}, Reflect.get(_src_cli_bots_delete_tsx__rspack_import_7, 'default'), _src_cli_bots_delete_tsx__rspack_import_7);
-                const route4 = Object.assign({}, Reflect.get(_src_cli_bots_get_tsx__rspack_import_8, 'default'), _src_cli_bots_get_tsx__rspack_import_8);
-                const route5 = Object.assign({}, Reflect.get(_src_cli_bots_list_tsx__rspack_import_9, 'default'), _src_cli_bots_list_tsx__rspack_import_9);
-                const route6 = Object.assign({}, Reflect.get(_src_cli_bots_update_tsx__rspack_import_10, 'default'), _src_cli_bots_update_tsx__rspack_import_10);
-                const route7 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_hosts_tsx__rspack_import_11, 'default'), _src_cli_chatgpt_desktop_hosts_tsx__rspack_import_11);
-                const route8 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_read_tsx__rspack_import_12, 'default'), _src_cli_chatgpt_desktop_read_tsx__rspack_import_12);
-                const route9 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_search_tsx__rspack_import_13, 'default'), _src_cli_chatgpt_desktop_search_tsx__rspack_import_13);
-                const route10 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_send_tsx__rspack_import_14, 'default'), _src_cli_chatgpt_desktop_send_tsx__rspack_import_14);
-                const route11 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_status_tsx__rspack_import_15, 'default'), _src_cli_chatgpt_desktop_status_tsx__rspack_import_15);
-                const route12 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_threads_tsx__rspack_import_16, 'default'), _src_cli_chatgpt_desktop_threads_tsx__rspack_import_16);
-                const route13 = Object.assign({}, Reflect.get(_src_cli_claude_send_tsx__rspack_import_17, 'default'), _src_cli_claude_send_tsx__rspack_import_17);
-                const route14 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_respond_tsx__rspack_import_18, 'default'), _src_cli_codex_bridge_respond_tsx__rspack_import_18);
-                const route15 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_run_tsx__rspack_import_19, 'default'), _src_cli_codex_bridge_run_tsx__rspack_import_19);
-                const route16 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_start_tsx__rspack_import_20, 'default'), _src_cli_codex_bridge_start_tsx__rspack_import_20);
-                const route17 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_status_tsx__rspack_import_21, 'default'), _src_cli_codex_bridge_status_tsx__rspack_import_21);
-                const route18 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_stop_tsx__rspack_import_22, 'default'), _src_cli_codex_bridge_stop_tsx__rspack_import_22);
-                const route19 = Object.assign({}, Reflect.get(_src_cli_codex_desktop_shim_tsx__rspack_import_23, 'default'), _src_cli_codex_desktop_shim_tsx__rspack_import_23);
-                const route20 = Object.assign({}, Reflect.get(_src_cli_codex_list_threads_tsx__rspack_import_24, 'default'), _src_cli_codex_list_threads_tsx__rspack_import_24);
-                const route21 = Object.assign({}, Reflect.get(_src_cli_codex_new_tsx__rspack_import_25, 'default'), _src_cli_codex_new_tsx__rspack_import_25);
-                const route22 = Object.assign({}, Reflect.get(_src_cli_codex_queue_tsx__rspack_import_26, 'default'), _src_cli_codex_queue_tsx__rspack_import_26);
-                const route23 = Object.assign({}, Reflect.get(_src_cli_codex_send_tsx__rspack_import_27, 'default'), _src_cli_codex_send_tsx__rspack_import_27);
-                const route24 = Object.assign({}, Reflect.get(_src_cli_codex_status_tsx__rspack_import_28, 'default'), _src_cli_codex_status_tsx__rspack_import_28);
-                const route25 = Object.assign({}, Reflect.get(_src_cli_codex_wait_tsx__rspack_import_29, 'default'), _src_cli_codex_wait_tsx__rspack_import_29);
-                const route26 = Object.assign({}, Reflect.get(_src_cli_codex_watch_tsx__rspack_import_30, 'default'), _src_cli_codex_watch_tsx__rspack_import_30);
-                const route27 = Object.assign({}, Reflect.get(_src_cli_doctor_tsx__rspack_import_31, 'default'), _src_cli_doctor_tsx__rspack_import_31);
-                const route28 = Object.assign({}, Reflect.get(_src_cli_groups_add_tsx__rspack_import_32, 'default'), _src_cli_groups_add_tsx__rspack_import_32);
-                const route29 = Object.assign({}, Reflect.get(_src_cli_groups_create_tsx__rspack_import_33, 'default'), _src_cli_groups_create_tsx__rspack_import_33);
-                const route30 = Object.assign({}, Reflect.get(_src_cli_groups_delete_tsx__rspack_import_34, 'default'), _src_cli_groups_delete_tsx__rspack_import_34);
-                const route31 = Object.assign({}, Reflect.get(_src_cli_groups_get_tsx__rspack_import_35, 'default'), _src_cli_groups_get_tsx__rspack_import_35);
-                const route32 = Object.assign({}, Reflect.get(_src_cli_groups_list_tsx__rspack_import_36, 'default'), _src_cli_groups_list_tsx__rspack_import_36);
-                const route33 = Object.assign({}, Reflect.get(_src_cli_groups_members_tsx__rspack_import_37, 'default'), _src_cli_groups_members_tsx__rspack_import_37);
-                const route34 = Object.assign({}, Reflect.get(_src_cli_groups_remove_tsx__rspack_import_38, 'default'), _src_cli_groups_remove_tsx__rspack_import_38);
-                const route35 = Object.assign({}, Reflect.get(_src_cli_groups_set_tsx__rspack_import_39, 'default'), _src_cli_groups_set_tsx__rspack_import_39);
-                const route36 = Object.assign({}, Reflect.get(_src_cli_groups_update_tsx__rspack_import_40, 'default'), _src_cli_groups_update_tsx__rspack_import_40);
-                const route37 = Object.assign({}, Reflect.get(_src_cli_history_tsx__rspack_import_41, 'default'), _src_cli_history_tsx__rspack_import_41);
-                const route38 = Object.assign({}, Reflect.get(_src_cli_send_tsx__rspack_import_42, 'default'), _src_cli_send_tsx__rspack_import_42);
-                const route39 = Object.assign({}, Reflect.get(_src_cli_skills_add_tsx__rspack_import_43, 'default'), _src_cli_skills_add_tsx__rspack_import_43);
-                const route40 = Object.assign({}, Reflect.get(_src_cli_skills_list_tsx__rspack_import_44, 'default'), _src_cli_skills_list_tsx__rspack_import_44);
-                const route41 = Object.assign({}, Reflect.get(_src_cli_skills_remove_tsx__rspack_import_45, 'default'), _src_cli_skills_remove_tsx__rspack_import_45);
-                const route42 = Object.assign({}, Reflect.get(_src_cli_thread_tsx__rspack_import_46, 'default'), _src_cli_thread_tsx__rspack_import_46);
-                const pluginRoot = (0, _agent_bundle_runtime__rspack_import_47.E7)({
+                const route2 = Object.assign({}, Reflect.get(_src_cli_ask_tsx__rspack_import_6, 'default'), _src_cli_ask_tsx__rspack_import_6);
+                const route3 = Object.assign({}, Reflect.get(_src_cli_bots_create_tsx__rspack_import_7, 'default'), _src_cli_bots_create_tsx__rspack_import_7);
+                const route4 = Object.assign({}, Reflect.get(_src_cli_bots_delete_tsx__rspack_import_8, 'default'), _src_cli_bots_delete_tsx__rspack_import_8);
+                const route5 = Object.assign({}, Reflect.get(_src_cli_bots_get_tsx__rspack_import_9, 'default'), _src_cli_bots_get_tsx__rspack_import_9);
+                const route6 = Object.assign({}, Reflect.get(_src_cli_bots_list_tsx__rspack_import_10, 'default'), _src_cli_bots_list_tsx__rspack_import_10);
+                const route7 = Object.assign({}, Reflect.get(_src_cli_bots_update_tsx__rspack_import_11, 'default'), _src_cli_bots_update_tsx__rspack_import_11);
+                const route8 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_hosts_tsx__rspack_import_12, 'default'), _src_cli_chatgpt_desktop_hosts_tsx__rspack_import_12);
+                const route9 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_read_tsx__rspack_import_13, 'default'), _src_cli_chatgpt_desktop_read_tsx__rspack_import_13);
+                const route10 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_search_tsx__rspack_import_14, 'default'), _src_cli_chatgpt_desktop_search_tsx__rspack_import_14);
+                const route11 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_send_tsx__rspack_import_15, 'default'), _src_cli_chatgpt_desktop_send_tsx__rspack_import_15);
+                const route12 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_status_tsx__rspack_import_16, 'default'), _src_cli_chatgpt_desktop_status_tsx__rspack_import_16);
+                const route13 = Object.assign({}, Reflect.get(_src_cli_chatgpt_desktop_threads_tsx__rspack_import_17, 'default'), _src_cli_chatgpt_desktop_threads_tsx__rspack_import_17);
+                const route14 = Object.assign({}, Reflect.get(_src_cli_claude_send_tsx__rspack_import_18, 'default'), _src_cli_claude_send_tsx__rspack_import_18);
+                const route15 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_respond_tsx__rspack_import_19, 'default'), _src_cli_codex_bridge_respond_tsx__rspack_import_19);
+                const route16 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_run_tsx__rspack_import_20, 'default'), _src_cli_codex_bridge_run_tsx__rspack_import_20);
+                const route17 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_start_tsx__rspack_import_21, 'default'), _src_cli_codex_bridge_start_tsx__rspack_import_21);
+                const route18 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_status_tsx__rspack_import_22, 'default'), _src_cli_codex_bridge_status_tsx__rspack_import_22);
+                const route19 = Object.assign({}, Reflect.get(_src_cli_codex_bridge_stop_tsx__rspack_import_23, 'default'), _src_cli_codex_bridge_stop_tsx__rspack_import_23);
+                const route20 = Object.assign({}, Reflect.get(_src_cli_codex_desktop_shim_tsx__rspack_import_24, 'default'), _src_cli_codex_desktop_shim_tsx__rspack_import_24);
+                const route21 = Object.assign({}, Reflect.get(_src_cli_codex_list_threads_tsx__rspack_import_25, 'default'), _src_cli_codex_list_threads_tsx__rspack_import_25);
+                const route22 = Object.assign({}, Reflect.get(_src_cli_codex_new_tsx__rspack_import_26, 'default'), _src_cli_codex_new_tsx__rspack_import_26);
+                const route23 = Object.assign({}, Reflect.get(_src_cli_codex_queue_tsx__rspack_import_27, 'default'), _src_cli_codex_queue_tsx__rspack_import_27);
+                const route24 = Object.assign({}, Reflect.get(_src_cli_codex_send_tsx__rspack_import_28, 'default'), _src_cli_codex_send_tsx__rspack_import_28);
+                const route25 = Object.assign({}, Reflect.get(_src_cli_codex_status_tsx__rspack_import_29, 'default'), _src_cli_codex_status_tsx__rspack_import_29);
+                const route26 = Object.assign({}, Reflect.get(_src_cli_codex_wait_tsx__rspack_import_30, 'default'), _src_cli_codex_wait_tsx__rspack_import_30);
+                const route27 = Object.assign({}, Reflect.get(_src_cli_codex_watch_tsx__rspack_import_31, 'default'), _src_cli_codex_watch_tsx__rspack_import_31);
+                const route28 = Object.assign({}, Reflect.get(_src_cli_doctor_tsx__rspack_import_32, 'default'), _src_cli_doctor_tsx__rspack_import_32);
+                const route29 = Object.assign({}, Reflect.get(_src_cli_groups_add_tsx__rspack_import_33, 'default'), _src_cli_groups_add_tsx__rspack_import_33);
+                const route30 = Object.assign({}, Reflect.get(_src_cli_groups_create_tsx__rspack_import_34, 'default'), _src_cli_groups_create_tsx__rspack_import_34);
+                const route31 = Object.assign({}, Reflect.get(_src_cli_groups_delete_tsx__rspack_import_35, 'default'), _src_cli_groups_delete_tsx__rspack_import_35);
+                const route32 = Object.assign({}, Reflect.get(_src_cli_groups_get_tsx__rspack_import_36, 'default'), _src_cli_groups_get_tsx__rspack_import_36);
+                const route33 = Object.assign({}, Reflect.get(_src_cli_groups_list_tsx__rspack_import_37, 'default'), _src_cli_groups_list_tsx__rspack_import_37);
+                const route34 = Object.assign({}, Reflect.get(_src_cli_groups_members_tsx__rspack_import_38, 'default'), _src_cli_groups_members_tsx__rspack_import_38);
+                const route35 = Object.assign({}, Reflect.get(_src_cli_groups_remove_tsx__rspack_import_39, 'default'), _src_cli_groups_remove_tsx__rspack_import_39);
+                const route36 = Object.assign({}, Reflect.get(_src_cli_groups_set_tsx__rspack_import_40, 'default'), _src_cli_groups_set_tsx__rspack_import_40);
+                const route37 = Object.assign({}, Reflect.get(_src_cli_groups_update_tsx__rspack_import_41, 'default'), _src_cli_groups_update_tsx__rspack_import_41);
+                const route38 = Object.assign({}, Reflect.get(_src_cli_history_tsx__rspack_import_42, 'default'), _src_cli_history_tsx__rspack_import_42);
+                const route39 = Object.assign({}, Reflect.get(_src_cli_send_tsx__rspack_import_43, 'default'), _src_cli_send_tsx__rspack_import_43);
+                const route40 = Object.assign({}, Reflect.get(_src_cli_skills_add_tsx__rspack_import_44, 'default'), _src_cli_skills_add_tsx__rspack_import_44);
+                const route41 = Object.assign({}, Reflect.get(_src_cli_skills_list_tsx__rspack_import_45, 'default'), _src_cli_skills_list_tsx__rspack_import_45);
+                const route42 = Object.assign({}, Reflect.get(_src_cli_skills_remove_tsx__rspack_import_46, 'default'), _src_cli_skills_remove_tsx__rspack_import_46);
+                const route43 = Object.assign({}, Reflect.get(_src_cli_status_tsx__rspack_import_47, 'default'), _src_cli_status_tsx__rspack_import_47);
+                const route44 = Object.assign({}, Reflect.get(_src_cli_thread_tsx__rspack_import_48, 'default'), _src_cli_thread_tsx__rspack_import_48);
+                const pluginRoot = (0, _agent_bundle_runtime__rspack_import_49.E7)({
                     fallback: (0, node_url__rspack_import_2.fileURLToPath)(new URL('..', import.meta.url)),
                     stateAnchor: 'user-data'
                 });
@@ -41541,128 +41888,134 @@ var __webpack_modules__ = {
                     "cli:approvals/respond": Object.freeze({
                         module: route1
                     }),
-                    "cli:bots/create": Object.freeze({
+                    "cli:ask": Object.freeze({
                         module: route2
                     }),
-                    "cli:bots/delete": Object.freeze({
+                    "cli:bots/create": Object.freeze({
                         module: route3
                     }),
-                    "cli:bots/get": Object.freeze({
+                    "cli:bots/delete": Object.freeze({
                         module: route4
                     }),
-                    "cli:bots/list": Object.freeze({
+                    "cli:bots/get": Object.freeze({
                         module: route5
                     }),
-                    "cli:bots/update": Object.freeze({
+                    "cli:bots/list": Object.freeze({
                         module: route6
                     }),
-                    "cli:chatgpt-desktop/hosts": Object.freeze({
+                    "cli:bots/update": Object.freeze({
                         module: route7
                     }),
-                    "cli:chatgpt-desktop/read": Object.freeze({
+                    "cli:chatgpt-desktop/hosts": Object.freeze({
                         module: route8
                     }),
-                    "cli:chatgpt-desktop/search": Object.freeze({
+                    "cli:chatgpt-desktop/read": Object.freeze({
                         module: route9
                     }),
-                    "cli:chatgpt-desktop/send": Object.freeze({
+                    "cli:chatgpt-desktop/search": Object.freeze({
                         module: route10
                     }),
-                    "cli:chatgpt-desktop/status": Object.freeze({
+                    "cli:chatgpt-desktop/send": Object.freeze({
                         module: route11
                     }),
-                    "cli:chatgpt-desktop/threads": Object.freeze({
+                    "cli:chatgpt-desktop/status": Object.freeze({
                         module: route12
                     }),
-                    "cli:claude/send": Object.freeze({
+                    "cli:chatgpt-desktop/threads": Object.freeze({
                         module: route13
                     }),
-                    "cli:codex/bridge/respond": Object.freeze({
+                    "cli:claude/send": Object.freeze({
                         module: route14
                     }),
-                    "cli:codex/bridge/run": Object.freeze({
+                    "cli:codex/bridge/respond": Object.freeze({
                         module: route15
                     }),
-                    "cli:codex/bridge/start": Object.freeze({
+                    "cli:codex/bridge/run": Object.freeze({
                         module: route16
                     }),
-                    "cli:codex/bridge/status": Object.freeze({
+                    "cli:codex/bridge/start": Object.freeze({
                         module: route17
                     }),
-                    "cli:codex/bridge/stop": Object.freeze({
+                    "cli:codex/bridge/status": Object.freeze({
                         module: route18
                     }),
-                    "cli:codex/desktop-shim": Object.freeze({
+                    "cli:codex/bridge/stop": Object.freeze({
                         module: route19
                     }),
-                    "cli:codex/list-threads": Object.freeze({
+                    "cli:codex/desktop-shim": Object.freeze({
                         module: route20
                     }),
-                    "cli:codex/new": Object.freeze({
+                    "cli:codex/list-threads": Object.freeze({
                         module: route21
                     }),
-                    "cli:codex/queue": Object.freeze({
+                    "cli:codex/new": Object.freeze({
                         module: route22
                     }),
-                    "cli:codex/send": Object.freeze({
+                    "cli:codex/queue": Object.freeze({
                         module: route23
                     }),
-                    "cli:codex/status": Object.freeze({
+                    "cli:codex/send": Object.freeze({
                         module: route24
                     }),
-                    "cli:codex/wait": Object.freeze({
+                    "cli:codex/status": Object.freeze({
                         module: route25
                     }),
-                    "cli:codex/watch": Object.freeze({
+                    "cli:codex/wait": Object.freeze({
                         module: route26
                     }),
-                    "cli:doctor": Object.freeze({
+                    "cli:codex/watch": Object.freeze({
                         module: route27
                     }),
-                    "cli:groups/add": Object.freeze({
+                    "cli:doctor": Object.freeze({
                         module: route28
                     }),
-                    "cli:groups/create": Object.freeze({
+                    "cli:groups/add": Object.freeze({
                         module: route29
                     }),
-                    "cli:groups/delete": Object.freeze({
+                    "cli:groups/create": Object.freeze({
                         module: route30
                     }),
-                    "cli:groups/get": Object.freeze({
+                    "cli:groups/delete": Object.freeze({
                         module: route31
                     }),
-                    "cli:groups/list": Object.freeze({
+                    "cli:groups/get": Object.freeze({
                         module: route32
                     }),
-                    "cli:groups/members": Object.freeze({
+                    "cli:groups/list": Object.freeze({
                         module: route33
                     }),
-                    "cli:groups/remove": Object.freeze({
+                    "cli:groups/members": Object.freeze({
                         module: route34
                     }),
-                    "cli:groups/set": Object.freeze({
+                    "cli:groups/remove": Object.freeze({
                         module: route35
                     }),
-                    "cli:groups/update": Object.freeze({
+                    "cli:groups/set": Object.freeze({
                         module: route36
                     }),
-                    "cli:history": Object.freeze({
+                    "cli:groups/update": Object.freeze({
                         module: route37
                     }),
-                    "cli:send": Object.freeze({
+                    "cli:history": Object.freeze({
                         module: route38
                     }),
-                    "cli:skills/add": Object.freeze({
+                    "cli:send": Object.freeze({
                         module: route39
                     }),
-                    "cli:skills/list": Object.freeze({
+                    "cli:skills/add": Object.freeze({
                         module: route40
                     }),
-                    "cli:skills/remove": Object.freeze({
+                    "cli:skills/list": Object.freeze({
                         module: route41
                     }),
-                    "cli:thread": Object.freeze({
+                    "cli:skills/remove": Object.freeze({
                         module: route42
+                    }),
+                    "cli:status": Object.freeze({
+                        module: route43
+                    }),
+                    "cli:thread": Object.freeze({
+                        module: route44
                     })
                 });
                 const commands = Object.freeze([
@@ -41731,6 +42084,77 @@ var __webpack_modules__ = {
                         ],
                         "rendered": true,
                         "routeId": "cli:approvals/respond"
+                    },
+                    {
+                        "aliases": [],
+                        "description": "Send a message to a Grok Bot and wait until the turn finishes, then print all replies.",
+                        "exitCode": "result",
+                        "options": [
+                            {
+                                "description": "Agents directory for --files mode",
+                                "key": "dir",
+                                "kind": "string",
+                                "option": "dir",
+                                "repeated": false,
+                                "required": false
+                            },
+                            {
+                                "description": "Force the on-disk agents store",
+                                "key": "files",
+                                "kind": "boolean",
+                                "option": "files",
+                                "repeated": false,
+                                "required": false
+                            },
+                            {
+                                "description": "Force the live gateway",
+                                "key": "gateway",
+                                "kind": "boolean",
+                                "option": "gateway",
+                                "repeated": false,
+                                "required": false
+                            },
+                            {
+                                "defaultValue": 2,
+                                "description": "Polling interval in seconds",
+                                "key": "interval",
+                                "kind": "number",
+                                "option": "interval",
+                                "repeated": false,
+                                "required": false
+                            },
+                            {
+                                "key": "message",
+                                "kind": "string",
+                                "option": "message",
+                                "positional": 1,
+                                "repeated": true,
+                                "required": true
+                            },
+                            {
+                                "description": "Bot id or name",
+                                "key": "target",
+                                "kind": "string",
+                                "option": "target",
+                                "positional": 0,
+                                "repeated": false,
+                                "required": true
+                            },
+                            {
+                                "defaultValue": 180,
+                                "description": "Max seconds to wait for completion",
+                                "key": "timeout",
+                                "kind": "number",
+                                "option": "timeout",
+                                "repeated": false,
+                                "required": false
+                            }
+                        ],
+                        "path": [
+                            "ask"
+                        ],
+                        "rendered": true,
+                        "routeId": "cli:ask"
                     },
                     {
                         "aliases": [],
@@ -43964,6 +44388,51 @@ var __webpack_modules__ = {
                     },
                     {
                         "aliases": [],
+                        "description": "Check whether a Grok Bot (or all bots when target is omitted) is running, idle, or awaiting user input.",
+                        "exitCode": "zero",
+                        "options": [
+                            {
+                                "description": "Agents directory for --files mode",
+                                "key": "dir",
+                                "kind": "string",
+                                "option": "dir",
+                                "repeated": false,
+                                "required": false
+                            },
+                            {
+                                "description": "Force the on-disk agents store",
+                                "key": "files",
+                                "kind": "boolean",
+                                "option": "files",
+                                "repeated": false,
+                                "required": false
+                            },
+                            {
+                                "description": "Force the live gateway",
+                                "key": "gateway",
+                                "kind": "boolean",
+                                "option": "gateway",
+                                "repeated": false,
+                                "required": false
+                            },
+                            {
+                                "description": "Bot id or name; omit to list all bots",
+                                "key": "target",
+                                "kind": "string",
+                                "option": "target",
+                                "positional": 0,
+                                "repeated": false,
+                                "required": false
+                            }
+                        ],
+                        "path": [
+                            "status"
+                        ],
+                        "rendered": true,
+                        "routeId": "cli:status"
+                    },
+                    {
+                        "aliases": [],
                         "description": "Read the most recent messages in a Grok Bot bot or group thread.",
                         "exitCode": "zero",
                         "options": [
@@ -44090,27 +44559,27 @@ var __webpack_modules__ = {
                         instanceId: processLifetime.instanceId,
                         pid: processLifetime.pid
                     };
-                    const result = await (0, _agent_bundle_runtime__rspack_import_48.iC)({
+                    const result = await (0, _agent_bundle_runtime__rspack_import_50.iC)({
                         capabilities: {
-                            command: (0, _agent_bundle_runtime__rspack_import_48.hU)(),
-                            filesystem: (0, _agent_bundle_runtime__rspack_import_48.hU)(),
-                            network: (0, _agent_bundle_runtime__rspack_import_48.hU)(),
-                            projectRoot: (0, _agent_bundle_runtime__rspack_import_48.qC)({
+                            command: (0, _agent_bundle_runtime__rspack_import_50.hU)(),
+                            filesystem: (0, _agent_bundle_runtime__rspack_import_50.hU)(),
+                            network: (0, _agent_bundle_runtime__rspack_import_50.hU)(),
+                            projectRoot: (0, _agent_bundle_runtime__rspack_import_50.qC)({
                                 root: cwd
                             }, 'derived')
                         },
-                        host: (0, _agent_bundle_runtime__rspack_import_48.hU)('unsupported-surface'),
+                        host: (0, _agent_bundle_runtime__rspack_import_50.hU)('unsupported-surface'),
                         invocation: {
                             kind: 'cli',
                             operationId: command.routeId,
                             surface: command.path.join(' ')
                         },
-                        lineage: (0, _agent_bundle_runtime__rspack_import_48.hU)('unsupported-surface'),
+                        lineage: (0, _agent_bundle_runtime__rspack_import_50.hU)('unsupported-surface'),
                         plugin: pluginRoot.identity,
                         process: processHit,
                         signal: context.signal,
-                        terminal: (0, _agent_bundle_runtime__rspack_import_48.qC)(context.terminal, 'native'),
-                        workspace: (0, _agent_bundle_runtime__rspack_import_48.qC)({
+                        terminal: (0, _agent_bundle_runtime__rspack_import_50.qC)(context.terminal, 'native'),
+                        workspace: (0, _agent_bundle_runtime__rspack_import_50.qC)({
                             root: cwd
                         }, 'derived')
                     }, async ()=>route.module.default({
@@ -44217,7 +44686,7 @@ var __webpack_modules__ = {
                             return stream;
                         }
                     });
-                    const dispatcher = (0, _agent_bundle_runtime__rspack_import_49.jK)(host);
+                    const dispatcher = (0, _agent_bundle_runtime__rspack_import_51.jK)(host);
                     return Object.freeze({
                         close: async ()=>{
                             await worker.terminate();
